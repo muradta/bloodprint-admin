@@ -53,3 +53,5 @@ fieldset.wide{grid-template-columns:1fr;gap:16px}
 fieldset.wide label{align-items:start}
 section.edit,div.edit{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:20px;margin-top:20px}
 summary{cursor:pointer;margin:12px 0}
+
+@media(max-width:1000px){nav{order:3;flex:1 0 100%}header b{flex:1}}
