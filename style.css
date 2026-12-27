@@ -25,6 +25,7 @@ button.bad{color:var(--bad)}
 .say{min-height:24px;margin:12px 0}
 .say.bad{color:var(--bad)}.say.good{color:var(--good)}
 .numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.numbers+.scroll{margin-top:16px}
 .numbers div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px 20px}
 .numbers strong{display:block;font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}
 .scroll{overflow-x:auto}
@@ -42,7 +43,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
 button.link{background:none;border:0;padding:0;color:var(--accent);text-align:left;text-decoration:underline;text-underline-offset:3px}
 .state.on{color:var(--good)}.state.off{color:var(--bad)}
 .edit h2{margin-top:0}
-.scroll+.row,form.row{margin:16px 0}
+.scroll+.row,form.row,h1+.row{margin:16px 0}
 dl{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:8px 24px;margin:0 0 24px}
 dt{color:var(--dim)}
 dd{margin:0;overflow-wrap:anywhere}

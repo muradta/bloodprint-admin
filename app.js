@@ -1,11 +1,12 @@
 "use strict";
-const MAY = {players: "See players", ban: "Ban and unban", rename: "Rename players", coins: "Give and take coins",
+const MAY = {players: "See players", emails: "See email addresses", ban: "Ban and unban", rename: "Rename players", coins: "Give and take coins",
   rooms: "See live rooms", rooms_edit: "Create and close rooms", stats: "See statistics", log: "See the log"};
 const PRESET = {admin: Object.keys(MAY), moderator: ["players", "ban", "rename", "rooms", "stats"], viewer: ["players", "rooms", "stats"]};
 const ROLE = {owner: "Owner", admin: "Admin", moderator: "Moderator", viewer: "Viewer"};
 const app = document.getElementById("app");
 let session = null, me = null, page = "overview", ticket = 0, who = "";
 const filter = {show: "all", find: "", skip: 0};
+const rank = {mode: "online", sort: "kills", skip: 0};
 try { session = JSON.parse(sessionStorage.getItem("session")); } catch (e) { }
 
 // ---- small helpers. Text from the server is only ever put in as text, never as HTML.
@@ -102,6 +103,7 @@ const PAGES = {
   players: {title: "Players", show: () => can("players"), draw: players},
   player: {title: "Player", show: () => false, draw: player},
   rooms: {title: "Live rooms", show: () => can("rooms"), draw: rooms, every: 10},
+  stats: {title: "Statistics", show: () => can("stats"), draw: stats},
   team: {title: "Team", show: () => can("team"), draw: team},
   log: {title: "Log", show: () => can("log"), draw: log},
 };
@@ -134,7 +136,7 @@ async function overview() {
     ...group("Players", [["players_today", "today"], ["players_last_7_days", "last 7 days"], ["players_total", "computers, all time"], ["accounts", "accounts"], ["played_story", "ever played Story"], ["played_online", "ever played online"]])];
 }
 const WHY = {none: "It isn't there any more. Refresh the page.", staff: "They are on the team. An owner has to take them off the team first.", self: "You can't change your own coins.",
-  reason: "Write a reason.", hours: "Pick how long.", amount: "Type a number from 1 to 100,000.", low: "They don't have that many coins.", name: "Type a name."};
+  reason: "Write a reason.", hours: "Pick how long.", amount: "Type a number from 1 to 100,000.", size: "Pick a size.", many: "There are 20 rooms already. Close one first.", low: "They don't have that many coins.", name: "Type a name."};
 const MODE = {menu: "In the menu", story: "In Story", online: "In a match"};
 const state = p => p.banned || p.ban ? "Banned" : p.online ? MODE[p.mode] || "Online" : "Offline";
 const mark = p => el("span", {className: "state " + (p.banned || p.ban ? "off" : p.online ? "on" : "dim"), textContent: state(p)});
@@ -145,13 +147,13 @@ const link = (text, code) => can("players") ? el("button", {className: "link", t
 async function players() {
   const out = el("div"), show = el("select", {"aria-label": "Show"}, [["all", "Everyone"], ["online", "Online now"], ["story", "In Story now"], ["match", "In a match now"], ["banned", "Banned"]].map(([v, t]) => el("option", {value: v, textContent: t})));
   show.value = filter.show;
-  const find = el("input", {type: "search", value: filter.find, maxLength: 16, placeholder: "Name or friend code", "aria-label": "Name or friend code"});
+  const find = el("input", {type: "search", value: filter.find, maxLength: 80, placeholder: can("emails") ? "Name, friend code or email" : "Name or friend code", "aria-label": "Search"});
   let turn = 0;
   const load = async () => {
     const mine = ++turn, d = await call("admin_players", {p_show: filter.show, p_find: filter.find, p_skip: filter.skip});
     if (mine !== turn) return;
     const go = by => { filter.skip = Math.max(0, filter.skip + by); safe(); };
-    out.replaceChildren(d.players.length ? grid(["Name", "Friend code", "Now", "Coins", "Last seen", "Joined"], d.players.map(p => el("tr", {}, cells([link(p.name, p.code), el("code", {textContent: p.code}), mark(p), p.coins.toLocaleString(), when(p.seen), when(p.made)]))))
+    out.replaceChildren(d.players.length ? grid(["Name", ...(d.emails ? ["Email"] : []), "Friend code", "Now", "Coins", "Last seen", "Joined"], d.players.map(p => el("tr", {}, cells([link(p.name, p.code), ...(d.emails ? [p.email] : []), el("code", {textContent: p.code}), mark(p), p.coins.toLocaleString(), when(p.seen), when(p.made)]))))
       : el("p", {className: "dim", textContent: "Nobody here."}),
       el("div", {className: "row"}, el("span", {className: "dim", textContent: d.total.toLocaleString() + (d.total === 1 ? " player" : " players")}),
         filter.skip > 0 && el("button", {textContent: "Previous", on: {click: () => go(-50)}}), filter.skip + 50 < d.total && el("button", {textContent: "Next", on: {click: () => go(50)}})));
@@ -181,10 +183,11 @@ async function player() {
   if (!p) return [back, el("p", {textContent: "No player has that friend code."})];
   const field = (t, n) => el("label", {}, t, n), fact = (t, v) => [el("dt", {textContent: t}), el("dd", {}, v)];
   const kids = [back, el("h1", {textContent: p.name}), el("dl", {},
-    fact("Now", mark(p)), fact("Friend code", el("code", {textContent: p.code})), fact("Coins", p.coins.toLocaleString()), fact("Private room cards", String(p.cards)),
+    fact("Now", mark(p)), p.email && fact("Email", p.email), fact("Friend code", el("code", {textContent: p.code})), fact("Coins", p.coins.toLocaleString()), fact("Private room cards", String(p.cards)),
     fact("Friends", String(p.friends)), fact("Owns", p.owned.join(", ") || "Nothing yet"), fact("Last seen", when(p.seen)), fact("Joined", when(p.made)),
     p.version && fact("Game version", p.version), p.staff && fact("Team", ROLE[p.staff]), p.name_until && fact("Name can't be changed until", when(p.name_until)),
     p.ban && fact("Banned", (p.ban.until ? "until " + when(p.ban.until) : "for good") + ". " + p.ban.reason))];
+  if (p.stats) kids.push(...numbers(p.stats));
   if (can("ban") && p.ban) kids.push(action("Ban", "Unban", [], () => ["admin_unban", {p_code: p.code}]));
   else if (can("ban") && !p.staff) {
     const time = el("select", {}, [["", "Pick"], [1, "1 hour"], [24, "1 day"], [72, "3 days"], [168, "7 days"], [720, "30 days"], ["ever", "For good"]].map(([v, t]) => el("option", {value: v, textContent: t}))), why = el("input", {maxLength: 120});
@@ -217,15 +220,84 @@ async function rooms() {
       delete b.dataset.asking;
     }}});
   };
-  return [el("h1", {textContent: "Live rooms"}), list.length ? grid(["Room", "Type", "Host", "Players", "Signed-in guests", "Open since", ""], list.map(r => el("tr", {}, cells([el("code", {textContent: r.room}), r.public ? "Public" : "Private", link(r.host, r.code),
-    r.most ? r.players + " of " + r.most : "?", r.guests.join(", ") || "None", when(r.since), can("rooms_edit") ? shut(r) : ""]))))
+  const spot = el("div"), add = can("rooms_edit") && el("p", {}, el("button", {className: "main", textContent: "Create a room", on: {click: () => make(spot)}}));
+  return [el("h1", {textContent: "Live rooms"}), add || "", spot, list.length ? grid(["Room", "Name", "Type", "Host", "Players", "Signed-in guests", "Open since", ""], list.map(r => el("tr", {}, cells([el("code", {textContent: r.room}), r.name || "", r.public ? "Public" : "Private", r.waiting ? "Waiting for a first player" : link(r.host, r.code),
+    r.waiting ? "0 of " + r.most : r.most ? r.players + " of " + r.most : "?", r.guests.join(", ") || "None", when(r.since) + (r.until ? " (until " + when(r.until) + ")" : ""), can("rooms_edit") ? shut(r) : ""]))))
     : el("p", {className: "dim", textContent: "No rooms are open now."}), el("p", {className: "dim", textContent: "Refreshes every 10 seconds. A closed room ends within about 10 seconds."})];
+}
+function make(spot) {
+  const note = el("p", {className: "say", role: "status"}), name = el("input", {maxLength: 16});
+  const pick = list => el("select", {}, list.map(([v, t]) => el("option", {value: v, textContent: t})));
+  const kind = pick([["1", "Public (in everyone's list)"], ["", "Private (only with the code)"]]), most = pick([[8, "8 players"], [10, "10 players"], [12, "12 players"]]), time = pick([[3, "3 hours"], [24, "1 day"], [168, "7 days"], [720, "30 days"]]);
+  most.value = 10; time.value = 24;
+  const go = el("button", {className: "main", textContent: "Create"});
+  const form = el("form", {className: "edit", on: {submit: async e => {
+    e.preventDefault();
+    if (!name.value.trim()) return say(note, WHY.name, "bad");
+    go.disabled = true;
+    try {
+      const a = await call("admin_room_make", {p_public: !!kind.value, p_name: name.value, p_max: Number(most.value), p_hours: Number(time.value)});
+      if (!a.why) { spot.replaceChildren(el("p", {className: "say good", role: "status"}, "Room made. Its code is ", el("code", {textContent: a.code}), ". The first player who goes in hosts it."),
+        el("button", {textContent: "Show it in the list", on: {click: draw}})); spot.dataset.asking = "1"; return; }
+      say(note, WHY[a.why] || "That didn't work.", "bad");
+    } catch (x) { say(note, x.message, "bad"); }
+    go.disabled = false;
+  }}}, el("h2", {textContent: "Create a room"}), el("div", {className: "row"}, [["Name", name], ["Kind", kind], ["Size", most], ["Open for", time]].map(([t, n]) => el("label", {}, t, n)), go, el("button", {type: "button", textContent: "Cancel", on: {click: () => { spot.replaceChildren(); delete spot.dataset.asking; }}})), note);
+  spot.dataset.asking = "1"; // no refresh while typing
+  spot.replaceChildren(form);
+  name.focus();
+}
+
+// ---- statistics
+const GUN = {ak47: "AK-47", ak47_wood: "AK-47 (wood)", m1911: "M1911", mp5: "MP5", ump45: "UMP45", uzi: "Uzi", rpg7: "RPG-7", shotgun: "Shotgun", revolver: "Revolver", flamethrower: "Flamethrower", melee: "Hand weapons", other: "Fire, blasts and other"};
+const gun = id => GUN[id] || id.replace(/_/g, " ").toUpperCase();
+const n = v => Number(v || 0).toLocaleString();
+const long = s => s >= 3600 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 60) + " min";
+const part = (a, b) => b > 0 ? (100 * a / b).toFixed(1) + "%" : "";
+const counted = id => id !== "melee" && id !== "other";
+const guns = list => grid(["Weapon", "Kills", "Shots", "Hits", "Accuracy", "Headshots"], list.map(g => el("tr", {}, cells([gun(g.weapon), n(g.kills), counted(g.weapon) ? n(g.shots) : "", n(g.hits), counted(g.weapon) ? part(g.hits, g.shots) : "", counted(g.weapon) ? n(g.heads) : ""]))));
+const box = list => el("div", {className: "numbers"}, list.map(([t, v]) => el("div", {}, el("strong", {textContent: v}), el("span", {className: "dim", textContent: t}))));
+function numbers(s) {
+  const out = [];
+  for (const m of s.modes) {
+    const mine = s.guns.filter(g => g.mode === m.mode), shots = mine.filter(g => counted(g.weapon)), sum = k => shots.reduce((a, g) => a + g[k], 0), online = m.mode === "online";
+    out.push(el("h2", {textContent: online ? "Online" : "Story"}), box([["kills", n(m.kills)], ["deaths", n(m.deaths)], ["kills per death", (m.kills / Math.max(1, m.deaths)).toFixed(2)], ["accuracy", part(sum("hits"), sum("shots")) || "-"], ["headshots", n(sum("heads"))], ["played", long(m.seconds)],
+      ...(online ? [["matches", n(m.matches)], ["won", n(m.wins)], ["lost", n(m.losses)], ["draws", n(m.draws)], ["left early", n(m.left_early)], ["most kills in a match", n(m.best_kills)], ["blood samples", n(m.extractions)], ["codes cracked", n(m.cracks)], ["sabotages", n(m.sabotages)]] : [])]));
+    if (mine.length) out.push(guns(mine));
+  }
+  if (!s.modes.length) out.push(el("h2", {textContent: "Statistics"}), el("p", {className: "dim", textContent: "Nothing yet. They come from game version 0.1.18 on, while signed in."}));
+  if (s.odd) out.push(el("p", {className: "say bad", textContent: s.odd + (s.odd === 1 ? " report" : " reports") + " claimed more than is possible. The extra wasn't counted."}));
+  out.push(el("h2", {textContent: "Achievements: " + s.goals.filter(g => g.at).length + " of " + s.goals.length}), grid(["Name", "How", "Progress", "Earned"], s.goals.map(g => el("tr", {}, cells([g.name, g.about, n(g.now) + " of " + n(g.goal), g.at ? when(g.at) : ""])))));
+  return out;
+}
+async function stats() {
+  const out = el("div"), pick = (key, label, list) => {
+    const s = el("select", {"aria-label": label, on: {change: () => { rank[key] = s.value; rank.skip = 0; safe(); }}}, list.map(([v, t]) => el("option", {value: v, textContent: t})));
+    s.value = rank[key];
+    return s;
+  };
+  let turn = 0;
+  const load = async () => {
+    const mine = ++turn, d = await call("admin_stats", {p_mode: rank.mode, p_sort: rank.sort, p_skip: rank.skip});
+    if (mine !== turn) return;
+    const go = by => { rank.skip = Math.max(0, rank.skip + by); safe(); }, story = rank.mode === "story";
+    if (!d.total) return out.replaceChildren(el("p", {className: "dim", textContent: "Nothing yet. Statistics come from game version 0.1.18 on, while signed in."}));
+    out.replaceChildren(box([["players", n(d.total)], ["kills", n(d.sums.kills)], ["deaths", n(d.sums.deaths)], ["played", long(d.sums.seconds)]]), el("h2", {textContent: "Players"}),
+      grid(["", "Name", "Kills", "Deaths", "K/D", "Accuracy", "Headshots", ...(story ? [] : ["Won", "Lost", "Matches"]), "Played", "Achievements"], d.players.map(p => el("tr", {}, cells([p.place, link(p.name, p.code), n(p.kills), n(p.deaths), (p.kills / Math.max(1, p.deaths)).toFixed(2), p.accuracy === null ? "" : p.accuracy + "%", n(p.heads),
+        ...(story ? [] : [n(p.wins), n(p.losses), n(p.matches)]), long(p.seconds), p.goals + " of " + d.goals])))),
+      el("div", {className: "row"}, rank.skip > 0 && el("button", {textContent: "Previous", on: {click: () => go(-50)}}), rank.skip + 50 < d.total && el("button", {textContent: "Next", on: {click: () => go(50)}})),
+      el("h2", {textContent: "Weapons"}), guns(d.guns));
+  };
+  const safe = () => load().catch(e => out.replaceChildren(el("p", {className: "say bad", textContent: e.message})));
+  const row = el("div", {className: "row"}, pick("mode", "Mode", [["online", "Online"], ["story", "Story"], ["both", "Both"]]), pick("sort", "Order", [["kills", "Most kills"], ["kd", "Best K/D"], ["wins", "Most wins"], ["accuracy", "Best accuracy (100 shots or more)"], ["heads", "Most headshots"], ["matches", "Most matches"], ["seconds", "Most time played"], ["goals", "Most achievements"]]));
+  await load();
+  return [el("h1", {textContent: "Statistics"}), row, out];
 }
 async function team() {
   const list = await call("admin_team");
   const spot = el("div");
-  const table = el("div", {className: "scroll"}, el("table", {}, el("tr", {}, ["Name", "Friend code", "Role", "May", ""].map(t => el("th", {textContent: t}))),
-    list.map(p => el("tr", {}, el("td", {textContent: p.name}), el("td", {}, el("code", {textContent: p.code})), el("td", {textContent: ROLE[p.role] + (p.disabled ? " (off)" : "")}),
+  const table = el("div", {className: "scroll"}, el("table", {}, el("tr", {}, ["Name", "Email", "Friend code", "Role", "May", ""].map(t => el("th", {textContent: t}))),
+    list.map(p => el("tr", {}, el("td", {textContent: p.name}), el("td", {textContent: p.email || ""}), el("td", {}, el("code", {textContent: p.code})), el("td", {textContent: ROLE[p.role] + (p.disabled ? " (off)" : "")}),
       el("td", {textContent: p.role === "owner" ? "Everything" : p.may.map(m => MAY[m]).join(", ") || "Only the overview"}),
       el("td", {}, p.role !== "owner" && el("button", {textContent: "Edit", on: {click: () => edit(spot, p)}}))))));
   return [el("h1", {textContent: "Team"}), table, el("p", {}, el("button", {className: "main", textContent: "Add someone", on: {click: () => edit(spot, null)}})), spot];
