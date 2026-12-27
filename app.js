@@ -1,5 +1,5 @@
 "use strict";
-const MAY = {players: "See players", emails: "See email addresses", ban: "Ban and unban", rename: "Rename players", coins: "Give and take coins",
+const MAY = {players: "See players", emails: "See email addresses", ban: "Ban and unban", rename: "Rename players", coins: "Give and take coins", codes: "Make coin codes",
   rooms: "See live rooms", rooms_edit: "Create and close rooms", stats: "See statistics", log: "See the log"};
 const PRESET = {admin: Object.keys(MAY), moderator: ["players", "ban", "rename", "rooms", "stats"], viewer: ["players", "rooms", "stats"]};
 const ROLE = {owner: "Owner", admin: "Admin", moderator: "Moderator", viewer: "Viewer"};
@@ -104,6 +104,9 @@ const PAGES = {
   player: {title: "Player", show: () => false, draw: player},
   rooms: {title: "Live rooms", show: () => can("rooms"), draw: rooms, every: 10},
   stats: {title: "Statistics", show: () => can("stats"), draw: stats},
+  codes: {title: "Coin codes", show: () => can("codes"), draw: codes},
+  cheats: {title: "Cheat watch", show: () => can("ban"), draw: cheats},
+  rules: {title: "Match rules", show: () => can("team"), draw: rules},
   team: {title: "Team", show: () => can("team"), draw: team},
   log: {title: "Log", show: () => can("log"), draw: log},
 };
@@ -136,7 +139,8 @@ async function overview() {
     ...group("Players", [["players_today", "today"], ["players_last_7_days", "last 7 days"], ["players_total", "computers, all time"], ["accounts", "accounts"], ["played_story", "ever played Story"], ["played_online", "ever played online"]])];
 }
 const WHY = {none: "It isn't there any more. Refresh the page.", staff: "They are on the team. An owner has to take them off the team first.", self: "You can't change your own coins.",
-  reason: "Write a reason.", hours: "Pick how long.", amount: "Type a number from 1 to 100,000.", size: "Pick a size.", many: "There are 20 rooms already. Close one first.", low: "They don't have that many coins.", name: "Type a name."};
+  reason: "Write a reason.", hours: "Pick how long.", amount: "Type a number from 1 to 100,000.", size: "Pick a size.", many: "There are 20 rooms already. Close one first.", low: "They don't have that many coins.", name: "Type a name.",
+  coins: "Type a number of coins from 1 to 100,000.", count: "Make 1 to 1,000 codes at a time.", days: "Days: 1 to 3,650, or leave it empty.", version: "A version looks like 0.1.21."};
 const MODE = {menu: "In the menu", story: "In Story", online: "In a match"};
 const state = p => p.banned || p.ban ? "Banned" : p.online ? MODE[p.mode] || "Online" : "Offline";
 const mark = p => el("span", {className: "state " + (p.banned || p.ban ? "off" : p.online ? "on" : "dim"), textContent: state(p)});
@@ -292,6 +296,96 @@ async function stats() {
   const row = el("div", {className: "row"}, pick("mode", "Mode", [["online", "Online"], ["story", "Story"], ["both", "Both"]]), pick("sort", "Order", [["kills", "Most kills"], ["kd", "Best K/D"], ["wins", "Most wins"], ["accuracy", "Best accuracy (100 shots or more)"], ["heads", "Most headshots"], ["matches", "Most matches"], ["seconds", "Most time played"], ["goals", "Most achievements"]]));
   await load();
   return [el("h1", {textContent: "Statistics"}), row, out];
+}
+// ---- coin codes
+async function codes() {
+  const list = await call("admin_codes"), spot = el("div"), found = el("div");
+  const find = el("input", {type: "search", maxLength: 40, placeholder: "The whole code, its last letters or its number", "aria-label": "Find a code", size: 40});
+  const look = async () => {
+    try {
+      const rows = await call("admin_code_find", {p_find: find.value.trim()});
+      found.replaceChildren(rows.length ? grid(["No.", "Code", "Batch", "Coins", "State", "Used by", ""], rows.map(c => {
+        const note = el("span");
+        return el("tr", {}, cells([c.serial, el("code", {textContent: "… " + c.tail}), c.name, n(c.coins), c.used ? "Used " + when(c.used) : c.void ? "Cancelled" : !c.active ? "Batch is off" : c.until && new Date(c.until) < new Date() ? "Too old" : "Not used", c.player ? link(c.player, c.code) : "",
+          !c.used ? el("span", {}, el("button", {className: c.void ? "" : "bad", textContent: c.void ? "Allow again" : "Cancel code", on: {click: async e => { e.target.disabled = true; try { await call("admin_code_void", {p_serial: c.serial, p_void: !c.void}); look(); } catch (x) { note.textContent = " " + x.message; } }}}), note) : ""]));
+      })) : el("p", {className: "dim", textContent: "No code like that."}));
+    } catch (x) { found.replaceChildren(el("p", {className: "say bad", textContent: x.message})); }
+  };
+  const flip = b => el("button", {className: b.active ? "bad" : "", textContent: b.active ? "Switch off" : "Switch on", on: {click: async e => {
+    e.target.disabled = true;
+    try { await call("admin_codes_set", {p_batch: b.id, p_active: !b.active}); draw(); } catch (x) { e.target.textContent = x.message; }
+  }}});
+  return [el("h1", {textContent: "Coin codes"}), el("p", {className: "dim", textContent: "Make codes, give them to shops, and players type them in the game: Store, Get coins. Each code works once."}),
+    el("p", {}, el("button", {className: "main", textContent: "Make codes", on: {click: () => makeCodes(spot)}})), spot,
+    el("h2", {textContent: "Batches"}), list.length ? grid(["Name", "Coins each", "Used", "Good until", "Made", "By", "State", ""], list.map(b => el("tr", {}, cells([b.name, n(b.coins), n(b.used) + " of " + n(b.count) + (b.void ? " (" + n(b.void) + " cancelled)" : ""), b.until ? when(b.until) : "No end", when(b.at), b.by || "", b.active ? "On" : "Off", flip(b)]))))
+      : el("p", {className: "dim", textContent: "No codes yet."}),
+    el("h2", {textContent: "Find a code"}), el("form", {className: "row", on: {submit: e => { e.preventDefault(); if (find.value.trim()) look(); }}}, find, el("button", {textContent: "Search"})), found];
+}
+function makeCodes(spot) {
+  const note = el("p", {className: "say", role: "status"}), name = el("input", {maxLength: 40, placeholder: "ZainCash January"}), coins = el("input", {type: "number", min: 1, max: 100000, step: 1}),
+    many = el("input", {type: "number", min: 1, max: 1000, step: 1}), days = el("input", {type: "number", min: 1, max: 3650, step: 1, placeholder: "No end"}), go = el("button", {className: "main", textContent: "Make them"});
+  spot.replaceChildren(el("form", {className: "edit", on: {submit: async e => {
+    e.preventDefault();
+    go.disabled = true;
+    try {
+      const a = await call("admin_codes_make", {p_name: name.value, p_coins: Math.floor(Number(coins.value)) || 0, p_count: Math.floor(Number(many.value)) || 0, p_days: days.value ? Math.floor(Number(days.value)) : null});
+      if (!a.why) return showCodes(spot, a, name.value.trim(), Number(coins.value));
+      say(note, WHY[a.why] || "That didn't work.", "bad");
+    } catch (x) { say(note, x.status ? x.message : "No answer. Refresh the page and look at the batches before you try again.", "bad"); }
+    go.disabled = false;
+  }}}, el("h2", {textContent: "Make codes"}), el("div", {className: "row"}, [["Name (which shop, which month)", name], ["Coins each", coins], ["How many codes", many], ["Good for days", days]].map(([t, x]) => el("label", {}, t, x)), go), note));
+  name.focus();
+}
+function showCodes(spot, a, name, coins) {
+  const text = a.codes.map(c => c.code).join("\n"), csv = "number,code,coins\r\n" + a.codes.map(c => c.serial + "," + c.code + "," + coins).join("\r\n") + "\r\n";
+  const copy = el("button", {textContent: "Copy all", on: {click: async () => { try { await navigator.clipboard.writeText(text); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Select them below and copy"; } }}});
+  const save = el("button", {className: "main", textContent: "Save as a file", on: {click: () => {
+    const url = URL.createObjectURL(new Blob([csv], {type: "text/csv"})), l = el("a", {href: url, download: "bloodprint-codes-" + (name.replace(/[^\p{L}\p{N}]+/gu, "-") || a.batch) + ".csv"});
+    document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }}});
+  spot.replaceChildren(el("div", {className: "edit"}, el("h2", {textContent: a.codes.length + (a.codes.length === 1 ? " code made" : " codes made")}),
+    el("p", {className: "say bad", textContent: "Save them now. They are shown only this once: the server keeps only a lock for each code, not the code."}),
+    el("div", {className: "row"}, save, copy, el("button", {textContent: "I saved them", on: {click: draw}})), el("textarea", {readOnly: true, rows: Math.min(14, a.codes.length + 1), value: text, "aria-label": "The new codes"})));
+}
+
+// ---- cheat watch
+async function cheats() {
+  const list = await call("admin_cheats");
+  return [el("h1", {textContent: "Cheat watch"}), el("p", {className: "dim", textContent: "What players' games reported about others. One report proves nothing: a bad connection, or a player who lies, can cause it. Many different players over many matches is a strong sign."}),
+    ...(list.length ? list.map(p => {
+      const note = el("p", {className: "say", role: "status"});
+      return el("section", {className: "edit"}, el("h2", {}, link(p.name, p.code), " ", p.banned && el("span", {className: "state off", textContent: "Banned"})),
+        el("p", {textContent: n(p.reporters) + (p.reporters === 1 ? " player" : " players") + " in " + n(p.matches) + (p.matches === 1 ? " match" : " matches") + ", last " + when(p.last)}),
+        el("details", {}, el("summary", {textContent: "Reports"}), grid(["When", "What", "Details", "Reported by"], p.list.map(r => el("tr", {}, cells([when(r.at), r.reason, r.detail || "", r.by_code ? link(r.by, r.by_code) : r.by]))))),
+        el("div", {className: "row"}, el("button", {textContent: "Open player (ban there)", on: {click: () => { who = p.code; page = "player"; draw(); }}}), el("button", {textContent: "Nothing wrong: clear", on: {click: async e => {
+          e.target.disabled = true;
+          try { await call("admin_cheat_clear", {p_code: p.code}); draw(); } catch (x) { e.target.disabled = false; say(note, x.message, "bad"); }
+        }}})), note);
+    }) : [el("p", {className: "dim", textContent: "Nothing reported."})])];
+}
+
+// ---- match rules (owners)
+async function rules() {
+  const r = await call("admin_rules"), note = el("p", {className: "say", role: "status"});
+  const oldest = el("input", {value: r.min_version || "", maxLength: 16, placeholder: "Any version"}), coins = el("input", {type: "number", min: 0, max: 100, step: 1, value: r.daily_coins});
+  const tick = (on, text, about) => { const c = el("input", {type: "checkbox", checked: on}); return [c, el("label", {}, c, el("span", {}, text, el("br"), el("small", {className: "dim", textContent: about})))]; };
+  const [strict, strictRow] = tick(r.strict, "Only count confirmed matches", "Match results count only when other players' games saw the same. Turn it on once everyone has version 0.1.21.");
+  const [files, filesRow] = tick(r.check_files, "Check the game's files", "Only copies with files allowed below can join rooms (for each version with at least one allowed copy).");
+  const [auto, autoRow] = tick(r.auto_ban, "Ban by itself for 3 days", "When 5 different players in 3 matches reported the same player within 14 days.");
+  const allow = b => el("button", {textContent: b.allowed ? "Allowed" : "Not allowed", className: b.allowed ? "" : "bad", "aria-pressed": String(b.allowed), on: {click: async e => {
+    e.target.disabled = true;
+    try { await call("admin_build_allow", {p_version: b.version, p_print: b.print, p_allowed: !b.allowed}); draw(); } catch (x) { e.target.textContent = x.message; }
+  }}});
+  return [el("h1", {textContent: "Match rules"}), el("form", {className: "edit", on: {submit: async e => {
+    e.preventDefault();
+    try {
+      const why = await call("admin_rules_set", {p_min_version: oldest.value.trim(), p_strict: strict.checked, p_check_files: files.checked, p_auto_ban: auto.checked, p_daily_coins: coins.value === "" ? -1 : Number(coins.value)});
+      say(note, why === "coins" ? "Daily coins: 0 to 100." : why ? WHY[why] || "That didn't work." : "Saved.", why ? "bad" : "good");
+    } catch (x) { say(note, x.message, "bad"); }
+  }}}, el("div", {className: "row"}, el("label", {}, "Oldest version that may play online", oldest), el("label", {}, "Coins for the daily match", coins)), el("fieldset", {className: "wide"}, strictRow, filesRow, autoRow), el("button", {className: "main", textContent: "Save"}), note),
+    el("h2", {textContent: "Versions in use"}), r.versions.length ? grid(["Version", "Players"], r.versions.map(v => el("tr", {}, cells([v.version || "?", n(v.players)])))) : el("p", {className: "dim", textContent: "Nothing yet."}),
+    el("h2", {textContent: "Copies of the game seen online"}), el("p", {className: "dim", textContent: "Every changed game file gives another fingerprint. Allow the one of your real release: normally the one used by almost everyone."}),
+    r.builds.length ? grid(["Version", "Fingerprint", "Players", "First seen", "Last seen", ""], r.builds.map(b => el("tr", {}, cells([b.version, el("code", {textContent: b.print.slice(0, 16), title: b.print}), n(b.seen), when(b.first), when(b.last), allow(b)])))) : el("p", {className: "dim", textContent: "Nothing yet. They come from game version 0.1.21 on."})];
 }
 async function team() {
   const list = await call("admin_team");
