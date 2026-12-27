@@ -4,7 +4,8 @@ const MAY = {players: "See players", ban: "Ban and unban", rename: "Rename playe
 const PRESET = {admin: Object.keys(MAY), moderator: ["players", "ban", "rename", "rooms", "stats"], viewer: ["players", "rooms", "stats"]};
 const ROLE = {owner: "Owner", admin: "Admin", moderator: "Moderator", viewer: "Viewer"};
 const app = document.getElementById("app");
-let session = null, me = null, page = "overview", ticket = 0;
+let session = null, me = null, page = "overview", ticket = 0, who = "";
+const filter = {show: "all", find: "", skip: 0};
 try { session = JSON.parse(sessionStorage.getItem("session")); } catch (e) { }
 
 // ---- small helpers. Text from the server is only ever put in as text, never as HTML.
@@ -97,7 +98,10 @@ async function signOut() {
 // ---- pages
 const can = what => me.role === "owner" || (what !== "team" && me.may.includes(what));
 const PAGES = {
-  overview: {title: "Overview", show: () => true, draw: overview},
+  overview: {title: "Overview", show: () => true, draw: overview, every: 30},
+  players: {title: "Players", show: () => can("players"), draw: players},
+  player: {title: "Player", show: () => false, draw: player},
+  rooms: {title: "Live rooms", show: () => can("rooms"), draw: rooms, every: 10},
   team: {title: "Team", show: () => can("team"), draw: team},
   log: {title: "Log", show: () => can("log"), draw: log},
 };
@@ -106,20 +110,116 @@ function draw() {
   app.replaceChildren(el("header", {}, el("b", {textContent: "Bloodprint admin"}),
     el("nav", {}, Object.entries(PAGES).filter(([, p]) => p.show()).map(([id, p]) => {
       const b = el("button", {textContent: p.title, on: {click: () => { page = id; draw(); }}});
-      if (id === page) b.setAttribute("aria-current", "page");
+      if (id === page || (id === "players" && page === "player")) b.setAttribute("aria-current", "page");
       return b;
     })),
     el("span", {className: "dim", textContent: me.name + " · " + ROLE[me.role]}), el("button", {textContent: "Sign out", on: {click: signOut}})), main);
-  const mine = ++ticket;
-  PAGES[page].draw().then(kids => { if (mine === ticket) main.replaceChildren(...kids); })
+  const mine = ++ticket, now = PAGES[page];
+  // Live pages ask again by themselves, but not while hidden or while someone is in the middle of a choice on them.
+  const again = () => now.every && setTimeout(async () => {
+    if (mine !== ticket) return;
+    if (!document.hidden && !main.querySelector("[data-asking]")) {
+      try { const kids = await now.draw(); if (mine === ticket && !main.querySelector("[data-asking]")) main.replaceChildren(...kids); } catch (e) { }
+    }
+    if (mine === ticket) again();
+  }, now.every * 1000);
+  now.draw().then(kids => { if (mine === ticket) { main.replaceChildren(...kids); again(); } })
     .catch(e => { if (mine === ticket) main.replaceChildren(el("p", {className: "say bad", textContent: e.message}), el("button", {textContent: "Try again", on: {click: draw}})); });
 }
 async function overview() {
   const c = await call("admin_overview");
-  const group = (title, list) => [el("h2", {textContent: title}), el("div", {className: "numbers"}, list.map(([k, t]) => el("div", {}, el("strong", {textContent: Number(c[k]).toLocaleString()}), el("span", {className: "dim", textContent: t}))))];
+  const group = (title, list) => [el("h2", {textContent: title}), el("div", {className: "numbers"}, list.filter(([k]) => k in c).map(([k, t]) => el("div", {}, el("strong", {textContent: Number(c[k]).toLocaleString()}), el("span", {className: "dim", textContent: t}))))];
   return [el("h1", {textContent: "Overview"}),
-    ...group("Right now", [["playing_now", "playing"], ["in_story_now", "in Story"], ["online_now", "in online matches"]]),
+    ...group("Right now", [["playing_now", "playing"], ["in_story_now", "in Story"], ["online_now", "in online matches"], ["signed_in_now", "signed in"], ["rooms_now", "open rooms"]]),
     ...group("Players", [["players_today", "today"], ["players_last_7_days", "last 7 days"], ["players_total", "computers, all time"], ["accounts", "accounts"], ["played_story", "ever played Story"], ["played_online", "ever played online"]])];
+}
+const WHY = {none: "It isn't there any more. Refresh the page.", staff: "They are on the team. An owner has to take them off the team first.", self: "You can't change your own coins.",
+  reason: "Write a reason.", hours: "Pick how long.", amount: "Type a number from 1 to 100,000.", low: "They don't have that many coins.", name: "Type a name."};
+const MODE = {menu: "In the menu", story: "In Story", online: "In a match"};
+const state = p => p.banned || p.ban ? "Banned" : p.online ? MODE[p.mode] || "Online" : "Offline";
+const mark = p => el("span", {className: "state " + (p.banned || p.ban ? "off" : p.online ? "on" : "dim"), textContent: state(p)});
+const cells = list => list.map(c => el("td", {}, c instanceof Node ? c : String(c)));
+const grid = (heads, rows) => el("div", {className: "scroll"}, el("table", {}, el("thead", {}, el("tr", {}, heads.map(t => el("th", {textContent: t})))), el("tbody", {}, rows)));
+const link = (text, code) => can("players") ? el("button", {className: "link", textContent: text, on: {click: () => { who = code; page = "player"; draw(); }}}) : el("span", {textContent: text});
+
+async function players() {
+  const out = el("div"), show = el("select", {"aria-label": "Show"}, [["all", "Everyone"], ["online", "Online now"], ["story", "In Story now"], ["match", "In a match now"], ["banned", "Banned"]].map(([v, t]) => el("option", {value: v, textContent: t})));
+  show.value = filter.show;
+  const find = el("input", {type: "search", value: filter.find, maxLength: 16, placeholder: "Name or friend code", "aria-label": "Name or friend code"});
+  let turn = 0;
+  const load = async () => {
+    const mine = ++turn, d = await call("admin_players", {p_show: filter.show, p_find: filter.find, p_skip: filter.skip});
+    if (mine !== turn) return;
+    const go = by => { filter.skip = Math.max(0, filter.skip + by); safe(); };
+    out.replaceChildren(d.players.length ? grid(["Name", "Friend code", "Now", "Coins", "Last seen", "Joined"], d.players.map(p => el("tr", {}, cells([link(p.name, p.code), el("code", {textContent: p.code}), mark(p), p.coins.toLocaleString(), when(p.seen), when(p.made)]))))
+      : el("p", {className: "dim", textContent: "Nobody here."}),
+      el("div", {className: "row"}, el("span", {className: "dim", textContent: d.total.toLocaleString() + (d.total === 1 ? " player" : " players")}),
+        filter.skip > 0 && el("button", {textContent: "Previous", on: {click: () => go(-50)}}), filter.skip + 50 < d.total && el("button", {textContent: "Next", on: {click: () => go(50)}})));
+  };
+  const safe = () => load().catch(e => out.replaceChildren(el("p", {className: "say bad", textContent: e.message})));
+  show.addEventListener("change", () => { filter.show = show.value; filter.skip = 0; safe(); });
+  const form = el("form", {className: "row", on: {submit: e => { e.preventDefault(); filter.find = find.value.trim(); filter.skip = 0; safe(); }}}, show, find, el("button", {textContent: "Search"}));
+  await load();
+  return [el("h1", {textContent: "Players"}), form, out, el("p", {className: "dim", textContent: "Only players with an account. People who play Story without signing in are counted in the Overview."})];
+}
+
+// One small form: its own fields, one button, and what went wrong.
+function action(title, text, fields, ask, bad) {
+  const note = el("p", {className: "say", role: "status"}), go = el("button", {className: bad ? "bad" : "", textContent: text});
+  return el("form", {className: "edit", on: {submit: async e => {
+    e.preventDefault();
+    const [what, body, problem] = ask();
+    if (problem) return say(note, WHY[problem], "bad");
+    go.disabled = true;
+    try { const why = await call(what, body); if (!why) return draw(); say(note, WHY[why] || "That didn't work.", "bad"); }
+    catch (x) { say(note, x.status ? x.message : "No answer. Refresh the page to see if it was done, before you try again.", "bad"); }
+    go.disabled = false;
+  }}}, el("h2", {textContent: title}), el("div", {className: "row"}, fields, go), note);
+}
+async function player() {
+  const p = await call("admin_player", {p_code: who}), back = el("button", {textContent: "Back to players", on: {click: () => { page = "players"; draw(); }}});
+  if (!p) return [back, el("p", {textContent: "No player has that friend code."})];
+  const field = (t, n) => el("label", {}, t, n), fact = (t, v) => [el("dt", {textContent: t}), el("dd", {}, v)];
+  const kids = [back, el("h1", {textContent: p.name}), el("dl", {},
+    fact("Now", mark(p)), fact("Friend code", el("code", {textContent: p.code})), fact("Coins", p.coins.toLocaleString()), fact("Private room cards", String(p.cards)),
+    fact("Friends", String(p.friends)), fact("Owns", p.owned.join(", ") || "Nothing yet"), fact("Last seen", when(p.seen)), fact("Joined", when(p.made)),
+    p.version && fact("Game version", p.version), p.staff && fact("Team", ROLE[p.staff]), p.name_until && fact("Name can't be changed until", when(p.name_until)),
+    p.ban && fact("Banned", (p.ban.until ? "until " + when(p.ban.until) : "for good") + ". " + p.ban.reason))];
+  if (can("ban") && p.ban) kids.push(action("Ban", "Unban", [], () => ["admin_unban", {p_code: p.code}]));
+  else if (can("ban") && !p.staff) {
+    const time = el("select", {}, [["", "Pick"], [1, "1 hour"], [24, "1 day"], [72, "3 days"], [168, "7 days"], [720, "30 days"], ["ever", "For good"]].map(([v, t]) => el("option", {value: v, textContent: t}))), why = el("input", {maxLength: 120});
+    kids.push(action("Ban from online play", "Ban", [field("How long", time), field("Reason (the player sees it)", why)],
+      () => ["admin_ban", {p_code: p.code, p_hours: time.value === "ever" ? null : Number(time.value), p_reason: why.value}, !time.value ? "hours" : !why.value.trim() && "reason"], true));
+  }
+  if (can("rename") && (!p.staff || me.role === "owner" || p.code === me.code)) {
+    const name = el("input", {maxLength: 16, value: p.name});
+    kids.push(action("Name", "Rename", [field("New name (kept for 30 days)", name)], () => ["admin_rename", {p_code: p.code, p_name: name.value}, !name.value.trim() && "name"]));
+  }
+  if (can("coins") && (p.code !== me.code || me.role === "owner")) {
+    const what = el("select", {}, el("option", {value: 1, textContent: "Give"}), el("option", {value: -1, textContent: "Take"})), many = el("input", {type: "number", min: 1, max: 100000, step: 1}), why = el("input", {maxLength: 100});
+    const n = () => Number(many.value);
+    kids.push(action("Coins", "Save", [field("Give or take", what), field("Coins", many), field("Reason", why)],
+      () => ["admin_coins", {p_code: p.code, p_amount: n() * Number(what.value), p_reason: why.value}, !(Number.isInteger(n()) && n() >= 1 && n() <= 100000) ? "amount" : !why.value.trim() && "reason"]));
+  }
+  if (p.coin_log && p.coin_log.length) kids.push(el("h2", {textContent: "Last coin changes"}), grid(["When", "Change", "Left", "Why"], p.coin_log.map(l => el("tr", {}, cells([when(l.at), (l.amount > 0 ? "+" : "") + l.amount.toLocaleString(), l.balance.toLocaleString(), l.reason])))));
+  return kids;
+}
+async function rooms() {
+  const list = await call("admin_rooms");
+  const shut = r => {
+    let sure = false;
+    return el("button", {className: "bad", textContent: "Close", on: {click: async e => {
+      const b = e.target;
+      if (!sure) { sure = true; b.dataset.asking = "1"; b.textContent = "Sure? Ends the match"; setTimeout(() => { if (!b.disabled) { sure = false; delete b.dataset.asking; b.textContent = "Close"; } }, 5000); return; }
+      b.disabled = true;
+      try { const why = await call("admin_room_close", {p_code: r.code, p_room: r.room}); b.textContent = why ? "Already closed" : "Closed"; }
+      catch (x) { b.textContent = x.message; }
+      delete b.dataset.asking;
+    }}});
+  };
+  return [el("h1", {textContent: "Live rooms"}), list.length ? grid(["Room", "Type", "Host", "Players", "Signed-in guests", "Open since", ""], list.map(r => el("tr", {}, cells([el("code", {textContent: r.room}), r.public ? "Public" : "Private", link(r.host, r.code),
+    r.most ? r.players + " of " + r.most : "?", r.guests.join(", ") || "None", when(r.since), can("rooms_edit") ? shut(r) : ""]))))
+    : el("p", {className: "dim", textContent: "No rooms are open now."}), el("p", {className: "dim", textContent: "Refreshes every 10 seconds. A closed room ends within about 10 seconds."})];
 }
 async function team() {
   const list = await call("admin_team");
@@ -182,7 +282,7 @@ async function start() {
   try { me = await call("admin_me"); }
   catch (e) { if (session) app.replaceChildren(el("div", {className: "login"}, el("p", {className: "say bad", textContent: e.message}), el("button", {textContent: "Try again", on: {click: start}}), el("button", {textContent: "Sign out", on: {click: signOut}}))); return; }
   if (!me.role) { await signOut(); return login("This account isn't on the admin team."); }
-  page = "overview";
+  page = "overview"; who = ""; Object.assign(filter, {show: "all", find: "", skip: 0});
   draw();
 }
 start();
