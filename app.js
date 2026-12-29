@@ -1,6 +1,6 @@
 "use strict";
 const MAY = {players: "See players", emails: "See email addresses", ban: "Ban and unban", rename: "Rename players", coins: "Give and take coins", codes: "Make coin codes",
-  rooms: "See live rooms", rooms_edit: "Create and close rooms", stats: "See statistics", log: "See the log"};
+  rooms: "See live rooms", rooms_edit: "Create and close rooms", stats: "See statistics", log: "See the log", watch: "Watch matches in the game, and remove players"};
 const PRESET = {admin: Object.keys(MAY), moderator: ["players", "ban", "rename", "rooms", "stats"], viewer: ["players", "rooms", "stats"]};
 const ROLE = {owner: "Owner", admin: "Admin", moderator: "Moderator", viewer: "Viewer"};
 const app = document.getElementById("app");
