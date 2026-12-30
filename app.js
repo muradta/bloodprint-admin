@@ -107,6 +107,7 @@ const PAGES = {
   codes: {title: "Coin codes", show: () => can("codes"), draw: codes},
   cheats: {title: "Cheat watch", show: () => can("ban"), draw: cheats},
   rules: {title: "Match rules", show: () => can("team"), draw: rules},
+  updates: {title: "Updates", show: () => can("team"), draw: updates},
   team: {title: "Team", show: () => can("team"), draw: team},
   log: {title: "Log", show: () => can("log"), draw: log},
 };
@@ -362,6 +363,33 @@ async function cheats() {
           try { await call("admin_cheat_clear", {p_code: p.code}); draw(); } catch (x) { e.target.disabled = false; say(note, x.message, "bad"); }
         }}})), note);
     }) : [el("p", {className: "dim", textContent: "Nothing reported."})])];
+}
+
+// ---- updates (owners): what the game tells players about a new version
+async function updates() {
+  const r = await call("admin_updates"), spot = el("div");
+  const open = u => { spot.replaceChildren(updateForm(u)); spot.scrollIntoView({block: "nearest"}); };
+  return [el("h1", {textContent: "Updates"}), el("p", {className: "dim", textContent: "Upload the new version to itch.io first, then tell the players here. The game shows it when the menu opens."}),
+    el("button", {className: "main", textContent: "New update", on: {click: () => open({version: "", notes: "", live: true})}}), spot,
+    r.updates.length ? grid(["Version", "What's new", "Players are told", "Added", ""], r.updates.map(u => el("tr", {}, cells([u.version + (u.version === r.oldest ? " (needed online)" : ""), u.notes, u.live ? "Yes" : "No", when(u.at),
+      el("button", {textContent: "Change", on: {click: () => open(u)}})])))) : el("p", {className: "dim", textContent: "Nothing yet."})];
+}
+function updateForm(u) {
+  const note = el("p", {className: "say", role: "status"});
+  const version = el("input", {value: u.version, maxLength: 20, required: true, placeholder: "0.1.28", readOnly: !!u.version});
+  const notes = el("textarea", {value: u.notes, maxLength: 900, rows: 7});
+  const live = el("input", {type: "checkbox", checked: u.live}), must = el("input", {type: "checkbox"});
+  return el("form", {className: "edit", "data-asking": "1", on: {submit: async e => {
+    e.preventDefault();
+    try {
+      const why = await call("admin_update_save", {p_version: version.value.trim(), p_notes: notes.value, p_live: live.checked, p_required: must.checked});
+      if (!why) return draw();
+      say(note, why === "version" ? "Write the version like 0.1.28." : why === "notes" ? "Too long: 900 letters at most." : "Tell the players about it before you make it needed.", "bad");
+    } catch (x) { say(note, x.message, "bad"); }
+  }}}, el("label", {}, "Version", version), el("label", {}, "What's new (one short line each)", notes),
+    el("fieldset", {className: "wide"}, el("label", {}, live, "Tell the players"),
+      el("label", {}, must, "Needed to play online (older versions can only play the story until they update; undo it on Match rules)")),
+    el("button", {className: "main", textContent: "Save"}), note);
 }
 
 // ---- match rules (owners)
