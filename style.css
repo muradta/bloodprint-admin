@@ -55,3 +55,25 @@ section.edit,div.edit{background:var(--panel);border:1px solid var(--line);borde
 summary{cursor:pointer;margin:12px 0}
 
 @media(max-width:1000px){nav{order:3;flex:1 0 100%}header b{flex:1}}
+
+main:has(.stage){max-width:1340px}
+.tabs{margin:16px 0}
+.tabs button[aria-current]{border-color:var(--accent);background:#16293a}
+.slidehead{align-items:center;margin:16px 0 10px}
+.slidehead h2{margin:0;flex:1}
+.stage{position:relative;container-type:inline-size;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.stage>img{display:block;width:100%;height:auto}
+.stage button{position:absolute;padding:0;margin:0;border:1px solid rgb(95 208 255/.35);border-radius:3px;background:none;min-height:0;overflow:hidden}
+.stage button:hover,.stage button[aria-current]{border-color:var(--accent);background:rgb(95 208 255/.22)}
+.stage button.changed{background:#0d2a1a;border-color:var(--good);color:var(--good);font-size:max(9px,1.25cqw);line-height:1.15;white-space:nowrap}
+.strip{display:flex;gap:10px;overflow-x:auto;margin-top:20px;padding-bottom:10px}
+.strip button{flex:none;width:176px;padding:7px;text-align:left;font-size:13px;line-height:1.3;color:var(--dim)}
+.strip button[aria-current]{border-color:var(--accent);color:var(--ink)}
+.strip img{display:block;width:160px;height:90px;border-radius:3px;margin-bottom:6px}
+button.text{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;white-space:pre-line;overflow-wrap:anywhere}
+button.text span{display:block}
+p.was{white-space:pre-line;margin:4px 0 12px;font-size:18px}
+.edit textarea{margin:0 0 12px}
+.stage+.edit{position:sticky;bottom:0;padding:14px 20px;margin-top:12px;box-shadow:0 -8px 24px rgb(0 0 0/.5)}
+.edit .row .say{margin:0;flex:1}
+.edit .row{align-items:center}

@@ -107,6 +107,7 @@ const PAGES = {
   codes: {title: "Coin codes", show: () => can("codes"), draw: codes},
   cheats: {title: "Cheat watch", show: () => can("ban"), draw: cheats},
   rules: {title: "Match rules", show: () => can("team"), draw: rules},
+  texts: {title: "Game texts", show: () => can("team"), draw: () => gameTexts()},
   updates: {title: "Updates", show: () => can("team"), draw: updates},
   team: {title: "Team", show: () => can("team"), draw: team},
   log: {title: "Log", show: () => can("log"), draw: log},
