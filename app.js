@@ -1,5 +1,5 @@
 "use strict";
-const MAY = {players: "See players", emails: "See email addresses", ban: "Ban and unban", rename: "Rename players", coins: "Give and take coins", codes: "Make coin codes",
+const MAY = {players: "See players", emails: "See email addresses", ban: "Ban and unban", rename: "Rename players", coins: "Give and take coins and store items", codes: "Make coin codes",
   rooms: "See live rooms", rooms_edit: "Create and close rooms", stats: "See statistics", log: "See the log", watch: "Watch matches in the game, and remove players"};
 const PRESET = {admin: Object.keys(MAY), moderator: ["players", "ban", "rename", "rooms", "stats"], viewer: ["players", "rooms", "stats"]};
 const ROLE = {owner: "Owner", admin: "Admin", moderator: "Moderator", viewer: "Viewer"};
@@ -142,6 +142,7 @@ async function overview() {
 const WHY = {none: "It isn't there any more. Refresh the page.", staff: "They are on the team. An owner has to take them off the team first.", self: "You can't change your own coins.",
   reason: "Write a reason.", hours: "Pick how long.", amount: "Type a number from 1 to 100,000.", size: "Pick a size.", many: "There are 20 rooms already. Close one first.", low: "They don't have that many coins.", name: "Type a name.",
   coins: "Type a number of coins from 1 to 100,000.", count: "Make 1 to 1,000 codes at a time.", days: "Days: 1 to 3,650, or leave it empty.", version: "A version looks like 0.1.21."};
+Object.assign(WHY, {item: "That item isn't in the store.", cards: "Type a number of cards from 1 to 99 (999 at most in all).", few: "They don't have that many cards.", has: "They already have it.", hasnt: "They don't have it any more."});
 const MODE = {menu: "In the menu", story: "In Story", online: "In a match"};
 const state = p => p.banned || p.ban ? "Banned" : p.online ? MODE[p.mode] || "Online" : "Offline";
 const mark = p => el("span", {className: "state " + (p.banned || p.ban ? "off" : p.online ? "on" : "dim"), textContent: state(p)});
@@ -184,7 +185,7 @@ function action(title, text, fields, ask, bad) {
   }}}, el("h2", {textContent: title}), el("div", {className: "row"}, fields, go), note);
 }
 async function player() {
-  const p = await call("admin_player", {p_code: who}), back = el("button", {textContent: "Back to players", on: {click: () => { page = "players"; draw(); }}});
+  const [p, items] = await Promise.all([call("admin_player", {p_code: who}), call("admin_items", {p_code: who})]), back = el("button", {textContent: "Back to players", on: {click: () => { page = "players"; draw(); }}});
   if (!p) return [back, el("p", {textContent: "No player has that friend code."})];
   const field = (t, n) => el("label", {}, t, n), fact = (t, v) => [el("dt", {textContent: t}), el("dd", {}, v)];
   const kids = [back, el("h1", {textContent: p.name}), el("dl", {},
@@ -201,7 +202,7 @@ async function player() {
   }
   if (can("rename") && (!p.staff || me.role === "owner" || p.code === me.code)) {
     const name = el("input", {maxLength: 16, value: p.name});
-    kids.push(action("Name", "Rename", [field("New name (kept for 30 days)", name)], () => ["admin_rename", {p_code: p.code, p_name: name.value}, !name.value.trim() && "name"]));
+    kids.push(action("Name", "Rename", [field("New name (they can't change it for 30 days)", name)], () => ["admin_rename", {p_code: p.code, p_name: name.value}, !name.value.trim() && "name"]));
   }
   if (can("coins") && (p.code !== me.code || me.role === "owner")) {
     const what = el("select", {}, el("option", {value: 1, textContent: "Give"}), el("option", {value: -1, textContent: "Take"})), many = el("input", {type: "number", min: 1, max: 100000, step: 1}), why = el("input", {maxLength: 100});
@@ -209,8 +210,34 @@ async function player() {
     kids.push(action("Coins", "Save", [field("Give or take", what), field("Coins", many), field("Reason", why)],
       () => ["admin_coins", {p_code: p.code, p_amount: n() * Number(what.value), p_reason: why.value}, !(Number.isInteger(n()) && n() >= 1 && n() <= 100000) ? "amount" : !why.value.trim() && "reason"]));
   }
+  kids.push(...storeItems(p, items));
   if (p.coin_log && p.coin_log.length) kids.push(el("h2", {textContent: "Last coin changes"}), grid(["When", "Change", "Left", "Why"], p.coin_log.map(l => el("tr", {}, cells([when(l.at), (l.amount > 0 ? "+" : "") + l.amount.toLocaleString(), l.balance.toLocaleString(), l.reason])))));
   return kids;
+}
+// What the player has from the store. Giving and taking move no coins; "Take" asks once more.
+const KIND = {skin: "Weapon skin", charm: "Medal", card: "Card"};
+function storeItems(p, items) {
+  const note = el("p", {className: "say", role: "status"}), may = can("coins") && (p.code !== me.code || me.role === "owner");
+  const button = (i, give, many) => {
+    let sure = give;
+    const b = el("button", {className: give ? "" : "bad", textContent: give ? "Give" : "Take", on: {click: async () => {
+      if (!sure) { sure = true; b.textContent = "Sure?"; setTimeout(() => { if (!b.disabled) { sure = false; b.textContent = "Take"; } }, 5000); return; }
+      const n = many ? Number(many.value) : 1;
+      if (!Number.isInteger(n) || n < 1 || n > 99) return say(note, WHY.cards, "bad");
+      b.disabled = true;
+      try { const why = await call("admin_item", {p_code: p.code, p_item: i.id, p_give: give, p_count: n}); if (!why) return draw(); say(note, WHY[why] || "That didn't work.", "bad"); }
+      catch (x) { say(note, x.status ? x.message : "No answer. Refresh the page to see if it was done.", "bad"); }
+      b.disabled = false; b.textContent = give ? "Give" : "Take"; sure = give;
+    }}});
+    return b;
+  };
+  const row = i => {
+    const card = i.kind === "card", many = card && may ? el("input", {type: "number", min: 1, max: 99, step: 1, value: 1, "aria-label": "How many cards"}) : null;
+    const has = card ? String(i.has) : i.has ? "Yes" + (i.worn ? ", wearing it" : "") + (i.paid ? ", paid " + i.paid.toLocaleString() : ", a gift") + " (" + when(i.at) + ")" : "No";
+    return el("tr", {}, cells([i.name + (i.on_sale ? "" : " (not on sale)"), KIND[i.kind] || i.kind, i.price.toLocaleString(), has,
+      ...(may ? [el("div", {className: "row"}, many, (card || !i.has) && button(i, true, many), i.has > 0 && button(i, false, many))] : [])]));
+  };
+  return [el("h2", {textContent: "Store items"}), grid(["Item", "Kind", "Price", "Has it", ...(may ? [""] : [])], items.map(row)), note];
 }
 async function rooms() {
   const list = await call("admin_rooms");
